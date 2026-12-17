@@ -47,6 +47,7 @@ public class DefaultJakartaAuthenticationFeedbackHandlerTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn("true");
         when(request.getRequestURI()).thenReturn("/same/uri");
+        when(request.getContextPath()).thenReturn("");
         Assert.assertTrue(DefaultJakartaAuthenticationFeedbackHandler.handleRedirect(request, response));
         verify(response).sendRedirect("/same/uri");
     }
@@ -57,6 +58,7 @@ public class DefaultJakartaAuthenticationFeedbackHandlerTest {
         HttpServletResponse response = mock(HttpServletResponse.class);
         when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn("");
         when(request.getRequestURI()).thenReturn("/same/uri");
+        when(request.getContextPath()).thenReturn("");
         Assert.assertTrue(DefaultJakartaAuthenticationFeedbackHandler.handleRedirect(request, response));
         verify(response).sendRedirect("/same/uri");
     }
