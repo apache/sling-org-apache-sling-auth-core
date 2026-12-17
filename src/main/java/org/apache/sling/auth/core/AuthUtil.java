@@ -837,7 +837,7 @@ public final class AuthUtil {
         try {
             new URI(target);
         } catch (URISyntaxException e) {
-            getLog().warn("isRedirectValid: Redirect target '{}' contains illegal characters", target);
+            getLog().warn("isRedirectValid: Redirect target '{}' contains illegal characters", sanitizedTarget);
             return false;
         }
 
@@ -946,7 +946,7 @@ public final class AuthUtil {
         try {
             new URI(target);
         } catch (URISyntaxException e) {
-            getLog().warn("isRedirectValid: Redirect target '{}' contains illegal characters", target);
+            getLog().warn("isRedirectValid: Redirect target '{}' contains illegal characters", sanitizedTarget);
             return false;
         }
 

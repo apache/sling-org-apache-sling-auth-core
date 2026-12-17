@@ -18,6 +18,10 @@
  */
 package org.apache.sling.auth.core;
 
+import java.io.ByteArrayOutputStream;
+import java.io.PrintStream;
+import java.nio.charset.StandardCharsets;
+
 import jakarta.servlet.http.HttpServletRequest;
 import org.apache.sling.api.resource.NonExistingResource;
 import org.apache.sling.api.resource.ResourceResolver;
@@ -69,6 +73,35 @@ public class AuthUtilTest {
         Assert.assertFalse(AuthUtil.isRedirectValid(request, "/illegal/\"/x"));
         Assert.assertFalse(AuthUtil.isRedirectValid(request, "/illegal/\n"));
         Assert.assertFalse(AuthUtil.isRedirectValid(request, "/illegal/\r"));
+    }
+
+    @Test
+    public void test_isRedirectValid_sanitizes_invalid_target_log() {
+        assertRedirectLogSanitized(() ->
+                Assert.assertFalse(AuthUtil.isRedirectValid((HttpServletRequest) null, "/invalid\r\nFORGED-ENTRY")));
+    }
+
+    @Test
+    @SuppressWarnings("deprecation")
+    public void test_isRedirectValid_sanitizes_invalid_target_log_javax() {
+        assertRedirectLogSanitized(() -> Assert.assertFalse(
+                AuthUtil.isRedirectValid((javax.servlet.http.HttpServletRequest) null, "/invalid\r\nFORGED-ENTRY")));
+    }
+
+    private void assertRedirectLogSanitized(final Runnable validation) {
+        final PrintStream originalError = System.err;
+        final ByteArrayOutputStream output = new ByteArrayOutputStream();
+        try (PrintStream error = new PrintStream(output, true, StandardCharsets.UTF_8)) {
+            System.setErr(error);
+            validation.run();
+        } finally {
+            System.setErr(originalError);
+        }
+
+        final String log = output.toString(StandardCharsets.UTF_8);
+        Assert.assertTrue(
+                log, log.contains("Redirect target '/invalid\\r\\nFORGED-ENTRY' contains illegal characters"));
+        Assert.assertFalse(log, log.contains("/invalid\r\nFORGED-ENTRY"));
     }
 
     @Test

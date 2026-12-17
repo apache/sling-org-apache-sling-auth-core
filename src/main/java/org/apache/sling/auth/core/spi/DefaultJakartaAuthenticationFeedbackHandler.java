@@ -45,7 +45,9 @@ public class DefaultJakartaAuthenticationFeedbackHandler implements JakartaAuthe
      * <code>false</code> is returned.</li>
      * <li>If the parameter is the string <code>true</code> or is empty, a
      *  redirect response to the request URI (<code>HttpServletRequest.getRequestURI()</code>)
-     *  is sent and <code>true</code> is returned.</li>
+     *  is sent if it passes {@link AuthUtil#isRedirectValid(HttpServletRequest, String)};
+     *  otherwise a redirect to <code>/</code> is sent. In either case,
+     *  <code>true</code> is returned.</li>
      * <li>If the parameter is a relative path, the path is made absolute
      *  by resolving it relative to the request URI
      *  (<code>HttpServletRequest.getRequestURI()</code>). The resulting
@@ -81,8 +83,7 @@ public class DefaultJakartaAuthenticationFeedbackHandler implements JakartaAuthe
         if (redirect != null) {
             // and redirect ensuring the response is sent to the client
             try {
-                final String redirectTarget = (redirect.startsWith("/") && !redirect.contains("://")) ? redirect : "/";
-                response.sendRedirect(redirectTarget);
+                response.sendRedirect(redirect);
             } catch (Exception e) {
                 // expected: IOException and IllegalStateException
                 final String sanitizedRedirect = sanitizeForLog(redirect);
@@ -112,11 +113,9 @@ public class DefaultJakartaAuthenticationFeedbackHandler implements JakartaAuthe
 
         // redirect to the same path
         if ("true".equalsIgnoreCase(redirect) || redirect.length() == 0) {
-            return request.getRequestURI();
-        }
-
-        // redirect relative to the current request (make absolute)
-        if (!redirect.startsWith("/") && !redirect.contains("://")) {
+            redirect = request.getRequestURI();
+        } else if (!redirect.startsWith("/") && !redirect.contains("://")) {
+            // redirect relative to the current request (make absolute)
             String path = request.getRequestURI();
             path = path.substring(request.getContextPath().length());
             int lastSlash = path.lastIndexOf('/');
