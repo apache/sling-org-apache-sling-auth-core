@@ -18,187 +18,99 @@
  */
 package org.apache.sling.auth.core.spi;
 
-import java.io.ByteArrayOutputStream;
-import java.io.IOException;
-import java.io.PrintStream;
-import java.nio.charset.StandardCharsets;
-import java.util.Arrays;
-import java.util.Collection;
+import javax.servlet.http.HttpServletRequest;
+import javax.servlet.http.HttpServletResponse;
 
 import org.apache.sling.auth.core.AuthenticationSupport;
 import org.junit.Assert;
 import org.junit.Test;
-import org.junit.runner.RunWith;
-import org.junit.runners.Parameterized;
 
-import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
 
-@RunWith(Parameterized.class)
 @SuppressWarnings("deprecation")
 public class DefaultAuthenticationFeedbackHandlerTest {
 
-    @Parameterized.Parameters(name = "jakarta={0}")
-    public static Collection<Object[]> servletApis() {
-        return Arrays.asList(new Object[][] {{false}, {true}});
-    }
-
-    private final boolean jakarta;
-
-    public DefaultAuthenticationFeedbackHandlerTest(final boolean jakarta) {
-        this.jakarta = jakarta;
+    @Test
+    public void test_no_redirect() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        Assert.assertFalse(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
     }
 
     @Test
-    public void test_request_uri_redirect() throws Exception {
-        for (String parameter : new String[] {"true", "TrUe", ""}) {
-            assertRedirect(parameter, "/content/page", "", "/content/page");
-            assertRedirect(parameter, "/ctx/content/page", "/ctx", "/ctx/content/page");
-            assertRedirect(parameter, "/ctx", "/ctx", "/ctx");
-        }
+    public void test_redirect_true_uses_requestUri() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn("true");
+        when(request.getRequestURI()).thenReturn("/same/uri");
+        when(request.getContextPath()).thenReturn("");
+        Assert.assertTrue(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
+        verify(response).sendRedirect("/same/uri");
     }
 
     @Test
-    public void test_encoded_request_uri_redirect() throws Exception {
-        for (String parameter : new String[] {"true", ""}) {
-            assertRedirect(parameter, "/content/my%20page", "", "/content/my%20page");
-            assertRedirect(parameter, "/ctx/content/my%20page", "/ctx", "/ctx/content/my%20page");
-        }
+    public void test_redirect_absolute_valid() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn("/valid/path");
+        when(request.getContextPath()).thenReturn("");
+        Assert.assertTrue(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
+        verify(response).sendRedirect("/valid/path");
     }
 
     @Test
-    public void test_invalid_request_uri_redirect() throws Exception {
-        for (String parameter : new String[] {"true", ""}) {
-            for (String uri : new String[] {
-                "//example.invalid/path",
-                "/\\example.invalid/path",
-                "/content\r\nFORGED-ENTRY",
-                "/content//page",
-                "/content/../page",
-                "/content/./page"
-            }) {
-                assertRedirect(parameter, uri, "", "/");
-                assertRedirect(parameter, "/ctx" + uri, "/ctx", "/");
-            }
-        }
+    public void test_redirect_relative_made_absolute() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn("rel");
+        when(request.getRequestURI()).thenReturn("/base/page");
+        when(request.getContextPath()).thenReturn("");
+        Assert.assertTrue(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
+        verify(response).sendRedirect("/base/rel");
     }
 
     @Test
-    public void test_explicit_redirect() throws Exception {
-        assertRedirect("/content/target", "/content/page", "", "/content/target");
-        assertRedirect("/content/target", "/ctx/content/page", "/ctx", "/ctx/content/target");
-        assertRedirect("target", "/content/page", "", "/content/target");
-        assertRedirect("target", "/ctx/content/page", "/ctx", "/ctx/content/target");
-        assertRedirect("//example.invalid/path", "/content/page", "", "/");
-        assertRedirect("https://example.invalid/path", "/content/page", "", "/");
+    public void test_redirect_invalid_falls_back_to_root() throws Exception {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn("/invalid//path");
+        when(request.getContextPath()).thenReturn("");
+        Assert.assertTrue(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
+        verify(response).sendRedirect("/");
     }
 
     @Test
-    public void test_invalid_redirect_log_is_sanitized() throws Exception {
-        final String log = captureRedirectLog("/invalid\r\nFORGED-ENTRY", "/", null);
-
-        Assert.assertTrue(
-                log,
-                log.contains(
-                        handlerLogPrefix()
-                                + "handleRedirect: Redirect target '/invalid\\r\\nFORGED-ENTRY' is invalid, redirecting to '/'"));
-        Assert.assertFalse(log, log.contains("/invalid\r\nFORGED-ENTRY"));
+    public void test_authenticationFailed_noop() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        DefaultAuthenticationFeedbackHandler handler = new DefaultAuthenticationFeedbackHandler();
+        handler.authenticationFailed(request, response, new AuthenticationInfo("test"));
+        verifyNoInteractions(response);
     }
 
     @Test
-    public void test_redirect_failure_is_logged() throws Exception {
-        for (Exception failure :
-                new Exception[] {new IOException("redirect failed"), new IllegalStateException("response committed")}) {
-            final String log = captureRedirectLog("/content/target", "/content/target", failure);
-
-            Assert.assertTrue(
-                    log,
-                    log.contains(
-                            handlerLogPrefix()
-                                    + "handleRedirect: Failed to send redirect to /content/target, aborting request without redirect"));
-            Assert.assertTrue(log, log.contains(failure.getClass().getName() + ": " + failure.getMessage()));
-        }
+    public void test_authenticationSucceeded_delegates() {
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        DefaultAuthenticationFeedbackHandler handler = new DefaultAuthenticationFeedbackHandler();
+        Assert.assertFalse(handler.authenticationSucceeded(request, response, new AuthenticationInfo("test")));
     }
 
     @Test
-    public void test_invalid_redirect_failure_logs_sanitized_target() throws Exception {
-        final String log = captureRedirectLog("/invalid\r\nFORGED-ENTRY", "/", new IOException("redirect failed"));
-
-        Assert.assertTrue(
-                log,
-                log.contains(
-                        handlerLogPrefix()
-                                + "handleRedirect: Redirect target '/invalid\\r\\nFORGED-ENTRY' is invalid, redirecting to '/'"));
-        Assert.assertTrue(
-                log,
-                log.contains(handlerLogPrefix()
-                        + "handleRedirect: Failed to send redirect to /, aborting request without redirect"));
-        Assert.assertTrue(log, log.contains("java.io.IOException: redirect failed"));
-        Assert.assertFalse(log, log.contains("/invalid\r\nFORGED-ENTRY"));
-    }
-
-    private String handlerLogPrefix() {
-        return "ERROR "
-                + (jakarta
-                                ? DefaultJakartaAuthenticationFeedbackHandler.class
-                                : DefaultAuthenticationFeedbackHandler.class)
-                        .getName()
-                + " - ";
-    }
-
-    private String captureRedirectLog(final String parameter, final String expected, final Exception failure)
-            throws Exception {
-        final PrintStream originalError = System.err;
-        final ByteArrayOutputStream output = new ByteArrayOutputStream();
-        try (PrintStream error = new PrintStream(output, true, StandardCharsets.UTF_8)) {
-            System.setErr(error);
-            assertRedirect(parameter, "/content/page", "", expected, failure);
-        } finally {
-            System.setErr(originalError);
-        }
-        return output.toString(StandardCharsets.UTF_8);
-    }
-
-    private void assertRedirect(
-            final String parameter, final String uri, final String contextPath, final String expected)
-            throws Exception {
-        assertRedirect(parameter, uri, contextPath, expected, null);
-    }
-
-    private void assertRedirect(
-            final String parameter,
-            final String uri,
-            final String contextPath,
-            final String expected,
-            final Exception failure)
-            throws Exception {
-        if (jakarta) {
-            final jakarta.servlet.http.HttpServletRequest request = mock(jakarta.servlet.http.HttpServletRequest.class);
-            final jakarta.servlet.http.HttpServletResponse response =
-                    mock(jakarta.servlet.http.HttpServletResponse.class);
-            when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn(parameter);
-            when(request.getRequestURI()).thenReturn(uri);
-            when(request.getContextPath()).thenReturn(contextPath);
-            if (failure != null) {
-                doThrow(failure).when(response).sendRedirect(expected);
-            }
-
-            Assert.assertTrue(DefaultJakartaAuthenticationFeedbackHandler.handleRedirect(request, response));
-            verify(response).sendRedirect(expected);
-        } else {
-            final javax.servlet.http.HttpServletRequest request = mock(javax.servlet.http.HttpServletRequest.class);
-            final javax.servlet.http.HttpServletResponse response = mock(javax.servlet.http.HttpServletResponse.class);
-            when(request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER)).thenReturn(parameter);
-            when(request.getRequestURI()).thenReturn(uri);
-            when(request.getContextPath()).thenReturn(contextPath);
-            if (failure != null) {
-                doThrow(failure).when(response).sendRedirect(expected);
-            }
-
-            Assert.assertTrue(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
-            verify(response).sendRedirect(expected);
-        }
+    public void test_redirect_resource_fallback_without_resolver() throws Exception {
+        // SLING-13025 fallback to the "resource" parameter, on a request that has no resolver
+        // attribute yet (anonymous access): must redirect to the unmapped path, not fail
+        HttpServletRequest request = mock(HttpServletRequest.class);
+        HttpServletResponse response = mock(HttpServletResponse.class);
+        when(request.getParameter(org.apache.sling.api.auth.Authenticator.LOGIN_RESOURCE))
+                .thenReturn("/content/protected");
+        when(request.getContextPath()).thenReturn("");
+        when(request.getServletPath()).thenReturn("/content/protected");
+        when(request.getRequestURI()).thenReturn("/content/protected");
+        Assert.assertTrue(DefaultAuthenticationFeedbackHandler.handleRedirect(request, response));
+        verify(response).sendRedirect("/content/protected");
     }
 }

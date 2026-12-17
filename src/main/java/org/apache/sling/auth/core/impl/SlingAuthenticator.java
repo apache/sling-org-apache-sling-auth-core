@@ -29,6 +29,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 
 import jakarta.servlet.ServletRequest;
 import jakarta.servlet.ServletRequestEvent;
@@ -264,6 +265,16 @@ public class SlingAuthenticator implements Authenticator, AuthenticationSupport,
      * handler to be called back on login failure or success.
      */
     private static final String AUTH_INFO_PROP_FEEDBACK_HANDLER = "$$sling.auth.AuthenticationFeedbackHandler$$";
+
+    /**
+     * Request attribute set once an anonymous {@code ResourceResolver} acquisition has been
+     * attempted for the current request. It guards against the
+     * {@code handleLoginFailure -> getAnonymousResolver -> handleLoginFailure} recursion that
+     * occurs when the anonymous login itself keeps failing (e.g. the repository is unavailable
+     * or a required segment is missing), which otherwise recurses until a {@code StackOverflowError}.
+     */
+    private static final String REQUEST_ATTRIBUTE_ANONYMOUS_RESOLVER_ATTEMPTED =
+            "$$sling.auth.anonymousResolverAttempted$$";
 
     /** The name of the impersonation parameter */
     private volatile String sudoParameterName;
@@ -835,6 +846,15 @@ public class SlingAuthenticator implements Authenticator, AuthenticationSupport,
             // custom feedback handler with option to redirect
             if (feedbackHandler != null) {
                 processRequest = !feedbackHandler.authenticationSucceeded(request, response, authInfo);
+                if (processRequest && response.isCommitted()) {
+                    // the handler sent a response (e.g. a redirect) but asked us to
+                    // continue; nothing can be processed on a committed response,
+                    // so terminate the request instead of running into sendInvalid
+                    log.debug(
+                            "getResolver: feedback handler {} committed the response but returned false, terminating request",
+                            feedbackHandler.getClass().getName());
+                    processRequest = false;
+                }
             }
 
             if (processRequest) {
@@ -896,12 +916,24 @@ public class SlingAuthenticator implements Authenticator, AuthenticationSupport,
         // a request for the login servlet
         if (isAnonAllowed(request)) {
 
+            // mark that anonymous resolution has been attempted for this request, so a
+            // subsequent handleLoginFailure does not fall back into getAnonymousResolver
+            // again and recurse indefinitely when the anonymous login keeps failing
+            request.setAttribute(REQUEST_ATTRIBUTE_ANONYMOUS_RESOLVER_ATTEMPTED, Boolean.TRUE);
+
             try {
                 ResourceResolver resolver = resourceResolverFactory.getResourceResolver(authInfo);
 
                 // check whether the client asked for redirect after
-                // authentication and/or impersonation
-                if (DefaultJakartaAuthenticationFeedbackHandler.handleRedirect(request, response)) {
+                // authentication and/or impersonation. Only an explicit
+                // sling.auth.redirect counts here: the "resource" fallback of
+                // handleRedirect is meant for the redirect after a successful
+                // login. An anonymous request carrying "resource" is typically
+                // the login form itself, redirecting it to the protected
+                // resource would loop (and there is no resolver on the
+                // request yet to map the path with)
+                if (request.getParameter(AuthenticationSupport.REDIRECT_PARAMETER) != null
+                        && DefaultJakartaAuthenticationFeedbackHandler.handleRedirect(request, response)) {
 
                     // request will now be terminated, so close the resolver
                     // to release resources
@@ -992,6 +1024,8 @@ public class SlingAuthenticator implements Authenticator, AuthenticationSupport,
         } else if (reason instanceof LoginException) {
             log.info("handleLoginFailure: Unable to authenticate {}: {}", user, reason.getMessage());
             if (isAnonAllowed(request)
+                    && !Objects.equals(
+                            Boolean.TRUE, request.getAttribute(REQUEST_ATTRIBUTE_ANONYMOUS_RESOLVER_ATTEMPTED))
                     && !expectAuthenticationHandler(request)
                     && !AuthUtil.isValidateRequest(request)) {
                 log.debug(
